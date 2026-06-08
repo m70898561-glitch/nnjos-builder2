@@ -1,0 +1,46 @@
+name: Build NNJ OS with Limine
+
+on:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install tools
+      run: |
+        sudo apt update
+        sudo apt install -y nasm gcc grub-pc-bin xorriso mtools git
+    - name: Build kernel
+      run: |
+        nasm -f elf32 boot.asm -o boot.o
+        gcc -m32 -ffreestanding -fno-pic -fno-stack-protector -c kernel.c -o kernel.o
+        ld -m elf_i386 -T linker.ld -o myos.bin boot.o kernel.o --oformat binary
+    - name: Setup Limine
+      run: |
+        git clone https://github.com/limine-bootloader/limine.git --branch=v5.0.0-binary --depth=1
+        cd limine
+        sudo make install
+        cd ..
+    - name: Create ISO with Limine
+      run: |
+        mkdir -p iso_root/boot
+        cp myos.bin iso_root/boot/
+        cat > limine.cfg << EOF
+        TIMEOUT=1
+        :NNJ OS
+            PROTOCOL=multiboot
+            KERNEL_PATH=boot:///boot/myos.bin
+            VIDEO_MODE=800x600x32
+        EOF
+        cp limine.cfg iso_root/
+        cp limine/limine-bios.sys iso_root/
+        cp limine/limine-bios-cd.bin iso_root/
+        xorriso -as mkisofs -b limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table --protective-msdos-label -o nnjos.iso iso_root
+    - name: Upload ISO
+      uses: actions/upload-artifact@v4
+      with:
+        name: nnjos-iso-limine
+        path: nnjos.iso
