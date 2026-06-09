@@ -1,0 +1,50 @@
+name: Build NNJ OS (ELF + GRUB)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install build tools
+      run: |
+        sudo apt update
+        sudo apt install -y nasm grub-pc-bin xorriso mtools
+
+    - name: Install i686-elf-gcc cross-compiler
+      run: |
+        wget -O i686-elf-gcc.tar.xz https://github.com/lordmilko/i686-elf-tools/releases/download/11.2.0/i686-elf-tools-linux_x86_64.tar.xz
+        tar -xf i686-elf-gcc.tar.xz
+        echo "$(pwd)/i686-elf-tools/bin" >> $GITHUB_PATH
+
+    - name: Build kernel (ELF)
+      run: |
+        i686-elf-as --32 boot.asm -o boot.o
+        i686-elf-gcc -m32 -ffreestanding -fno-pic -fno-stack-protector -c kernel.c -o kernel.o
+        i686-elf-ld -m elf_i386 -T linker.ld -o myos.elf boot.o kernel.o
+
+    - name: Create ISO
+      run: |
+        mkdir -p iso/boot/grub
+        cp myos.elf iso/boot/
+        cat > iso/boot/grub/grub.cfg << 'EOF'
+        set timeout=2
+        set default=0
+        menuentry "NNJ OS" {
+            multiboot /boot/myos.elf
+            boot
+        }
+        EOF
+        grub-mkrescue -o nnjos.iso iso/
+
+    - name: Upload ISO
+      uses: actions/upload-artifact@v4
+      with:
+        name: nnjos-iso
+        path: nnjos.iso
