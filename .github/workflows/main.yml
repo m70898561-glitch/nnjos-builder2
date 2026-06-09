@@ -1,0 +1,65 @@
+name: Build NNJ OS (HDD image with Limine)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install tools
+      run: |
+        sudo apt update
+        sudo apt install -y nasm gcc make mtools parted dosfstools wget
+
+    - name: Download Limine binaries
+      run: |
+        wget https://github.com/limine-bootloader/limine/releases/download/v5.0.0/limine-5.0.0-binaries.tar.gz
+        tar -xzf limine-5.0.0-binaries.tar.gz
+
+    - name: Build kernel (flat binary)
+      run: |
+        nasm -f elf32 boot.asm -o boot.o
+        gcc -m32 -ffreestanding -fno-pic -fno-stack-protector -c kernel.c -o kernel.o
+        ld -m elf_i386 -T linker.ld -o myos.bin boot.o kernel.o --oformat binary
+
+    - name: Create limine.cfg
+      run: |
+        cat > limine.cfg << 'EOF'
+        TIMEOUT=1
+        :NNJ OS
+            PROTOCOL=multiboot
+            KERNEL_PATH=boot:///myos.bin
+            VIDEO_MODE=800x600x32
+        EOF
+
+    - name: Create HDD image
+      run: |
+        # Создаём пустой образ 64 МБ
+        dd if=/dev/zero of=nnjos.img bs=1M count=64
+        # Таблица разделов MBR
+        parted -s nnjos.img mklabel msdos
+        parted -s nnjos.img mkpart primary 1 100%
+        # Форматируем первый раздел в FAT32
+        sudo losetup -f --show nnjos.img > loopdev
+        LOOP=$(cat loopdev)
+        sudo kpartx -a $LOOP
+        sudo mkfs.vfat -F 32 /dev/mapper/$(basename $LOOP)p1
+        sudo mount /dev/mapper/$(basename $LOOP)p1 /mnt
+        sudo cp myos.bin /mnt/
+        sudo cp limine.cfg /mnt/
+        sudo umount /mnt
+        sudo kpartx -d $LOOP
+        sudo losetup -d $LOOP
+        # Установка Limine в MBR
+        ./limine-5.0.0-binaries/limine-install nnjos.img
+
+    - name: Upload HDD image
+      uses: actions/upload-artifact@v4
+      with:
+        name: nnjos-hdd
+        path: nnjos.img
